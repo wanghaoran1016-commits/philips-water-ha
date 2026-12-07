@@ -1,6 +1,6 @@
 # 飞利浦水健康 · Home Assistant 社区集成
 
-**0.2.0b8 · 公开测试版**，目前主要针对飞利浦冰境 i2 Pro（ADD8666/93）进行适配。不是飞利浦官方集成，依赖厂商云服务，不是本地离线控制。
+**0.2.0b10 · 公开测试版**，目前主要针对飞利浦冰境 i2 Pro（ADD8666/93）进行适配。不是飞利浦官方集成，依赖厂商云服务，不是本地离线控制。
 
 基于 [hlhk2017/deerma_water](https://github.com/hlhk2017/deerma_water) 开发，感谢原作者的开源成果。保留 MIT 许可证与版权声明，来源见 [NOTICE.md](NOTICE.md)。增强版问题请提交到本仓库，不要要求上游作者承担维护。
 
@@ -15,6 +15,7 @@
 | 五合一滤芯寿命 | 已读取设备 PC5in1FilterLife 字段，长期变化待验证 |
 | 蜂鸣声 | 已实现开关，保留在 HA 配置类别，默认不自动桥接；完整写入测试待复核 |
 | HomeKit Bridge | 三个选择器已在苹果家庭显示，呈现为排插式开关组；尚未完整验证家庭端所有档位控制 |
+| 登录会话 | 短信或密码登录后保存完整会话；明确失效时自动续期，刷新凭证失效才要求重新认证。旧版升级需重新登录一次；见 [会话维护](docs/SESSION_LIFECYCLE.md) |
 | 诊断 | 可选的五分钟控制变化采集；只导出白名单数据 |
 
 当前实机反馈来自一台 i2 Pro，HA Container 2026.10.1。其他型号、固件、账号区域未验证。i2 Pro 控制采用字段特征识别，不能据此保证所有相同字段设备兼容。
@@ -56,7 +57,7 @@ HACS 元数据已包含，但 HACS 安装流程尚未验证，也未收录到默
 
 在 [Issues](https://github.com/wanghaoran1016-commits/philips-water-ha/issues) 提供型号、固件（如可见）、HA 版本、集成版本、操作步骤、官方 App 与 HA 的实际结果。提交诊断前自行检查隐私，不上传完整抓包、登录响应、HA 备份或 `.storage`。
 
-开发验证：`python -m pip install aiohttp`，然后 `python -m unittest discover -s tests -v`。目前 32 项离线测试；详情见 [VALIDATION.md](VALIDATION.md)。历史变更见 [CHANGELOG.md](CHANGELOG.md)。
+开发验证：`python -m pip install aiohttp voluptuous`，然后 `python -m unittest discover -s tests -v`。离线测试覆盖协议、登录、续期并发与故障恢复；详情见 [VALIDATION.md](VALIDATION.md)。历史变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可证
 

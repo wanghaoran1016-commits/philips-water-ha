@@ -164,9 +164,26 @@ class Cloud:
 
 class APITests(unittest.IsolatedAsyncioTestCase):
     async def test_auth_http_and_body(self):
-        for result,status in [({},401),({'code':401},200),({'code':'403'},200)]:
+        for result,status in [({},401),({'code':401},200),({'code':'401'},200)]:
             client=a.DeermaAPIClient(Cloud(result,status),'private')
             with self.assertRaises(a.AuthError): await client.devices()
+
+    async def test_forbidden_does_not_claim_session_expiry(self):
+        for result,status in [({},403),({'code':403},200),({'code':'403'},200)]:
+            client=a.DeermaAPIClient(Cloud(result,status),'private')
+            with self.assertRaises(a.ForbiddenError) as ctx: await client.devices()
+            self.assertNotIsInstance(ctx.exception,a.AuthError)
+
+    async def test_invalid_error_code_types_do_not_authenticate_or_expire(self):
+        for code in (False,True,0.0,401.0,'４０１',{},None):
+            client=a.DeermaAPIClient(Cloud({'code':code}),'private')
+            with self.assertRaises(a.APIError) as ctx: await client.devices()
+            self.assertNotIsInstance(ctx.exception,a.AuthError)
+
+    async def test_malformed_room_devices_is_cloud_error(self):
+        for devices in (None,42,{},'invalid'):
+            client=a.DeermaAPIClient(Cloud({'code':0,'data':[{'devices':devices}]}),'private')
+            with self.assertRaises(a.APIError): await client.devices()
 
     async def test_bad_response_not_logged_or_exposed(self):
         client=a.DeermaAPIClient(Cloud({'code':500,'message':'PRIVATE-SENTINEL'}),'private')
@@ -179,6 +196,25 @@ class APITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await client.login('13800000000','secret','password'),'private')
         self.assertFalse(hasattr(client,'password'))
         self.assertEqual(cloud.calls[0][1]['json']['verify'],'password')
+
+    async def test_login_retains_only_vendor_session_credentials(self):
+        cloud=Cloud({'code':0,'data':{'accessToken':'new-access','refreshToken':'new-refresh',
+                                     'phone':'PRIVATE-SENTINEL','password':'PRIVATE-SENTINEL'}})
+        client=a.DeermaAPIClient(cloud,'old-access',refresh_token='old-refresh',registration_id='synthetic-registration')
+        await client.login('13800000000','123456','captcha')
+        self.assertEqual(client.session_data,{'access_token':'new-access','refresh_token':'new-refresh',
+                                             'registration_id':'synthetic-registration'})
+        self.assertFalse(hasattr(client,'password'))
+        self.assertFalse(hasattr(client,'phone'))
+        cloud.result={'code':0,'data':{'accessToken':'another-access'}}
+        await client.login('13800000000','123456','captcha')
+        self.assertEqual(client.session_data,{'access_token':'another-access','registration_id':'synthetic-registration'})
+
+    async def test_malformed_login_does_not_replace_working_session(self):
+        for data in (None,{}, {'accessToken':42},{'accessToken':''}):
+            client=a.DeermaAPIClient(Cloud({'code':0,'data':data}),'old',refresh_token='old-refresh')
+            with self.assertRaises(a.APIError): await client.login('13800000000','123456','captcha')
+            self.assertEqual(client.session_data,{'access_token':'old','refresh_token':'old-refresh'})
 
     async def test_device_enumeration(self):
         cloud=Cloud({'code':0,'data':[{'devices':[{'id':'one'},{'device':{'id':'two'}}]}]})

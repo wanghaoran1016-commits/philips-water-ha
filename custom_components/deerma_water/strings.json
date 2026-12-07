@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "登录飞利浦水健康",
-        "description": "先将设备绑定到官方 App。本集成使用云端连接。",
+        "description": "先将设备绑定到官方 App。本集成使用云端连接，保存会话凭证以自动续期，不保存密码或短信验证码。升级旧版后需重新登录一次。",
         "data": {
           "phone": "手机号（支持 +86）",
           "login_type": "登录方式（password 密码 / captcha 短信）"
