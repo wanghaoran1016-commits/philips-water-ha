@@ -1,4 +1,4 @@
-"""Password/SMS login and explicit device selection. No credentials retained."""
+"""Password/SMS login; only vendor-issued session credentials are retained."""
 from time import monotonic
 
 import voluptuous as vol
@@ -95,11 +95,17 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             elif self.reauth_entry and identifier != self.reauth_entry.data['device_id']:
                 errors['base'] = 'wrong_device'
             else:
-                data = {'device_id': identifier, 'device': selected, 'access_token': self.api.token}
+                data = {'device_id': identifier, 'device': selected, **self.api.session_data}
                 if self.reauth_entry:
-                    self.hass.config_entries.async_update_entry(self.reauth_entry, data=data, unique_id=identifier, version=2)
-                    await self.hass.config_entries.async_reload(self.reauth_entry.entry_id)
-                    return self.async_abort(reason='reauth_successful')
+                    # Preserve unrelated entry settings, but never retain an old
+                    # refresh credential if the new session did not issue one.
+                    data = {**self.reauth_entry.data, **data}
+                    for key in ('refresh_token', 'user_id', 'registration_id'):
+                        if key not in self.api.session_data:
+                            data.pop(key, None)
+                    for key in ('password', 'phone', 'pin'):
+                        data.pop(key, None)
+                    return self.async_update_reload_and_abort(self.reauth_entry, data=data)
                 await self.async_set_unique_id(identifier)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(title=selected.get('deviceNickname') or selected.get('name') or '飞利浦水健康', data=data)

@@ -1,4 +1,5 @@
 """Fresh reported state, cloud usage, and per-device connection lifecycle."""
+import asyncio
 from datetime import timedelta
 import time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -10,6 +11,8 @@ from .mqtt_client import ShadowClient
 from .trace import ControlTrace
 from .protocol import enum_mapping, packet, mqtt_string, has_i2pro_fields
 from .const import DOMAIN
+
+USAGE_RETRY_DELAY = 15 * 60
 
 class DeermaCoordinator(DataUpdateCoordinator):
     def __init__(self, hass, entry):
@@ -25,14 +28,29 @@ class DeermaCoordinator(DataUpdateCoordinator):
         self.reauth_requested = False
         self.usage = None
         self.usage_seen = 0
-        self.api = DeermaAPIClient(async_get_clientsession(hass), entry.data['access_token'])
+        self._usage_retry_at = 0
+        self._usage_lock = asyncio.Lock()
+        self.api = DeermaAPIClient(async_get_clientsession(hass), entry.data['access_token'],
+                                   refresh_token=entry.data.get('refresh_token'),
+                                   user_id=entry.data.get('user_id'),
+                                   registration_id=entry.data.get('registration_id'),
+                                   on_session_updated=self._save_session)
         self.shadow = ShadowClient(async_get_clientsession(hass), self.api, self.identifier,
                                    self.on_state, self.on_connection, self.on_auth)
         self.shadow.on_desired = lambda state: self.control_trace.record("desired_snapshot", state)
 
+    def _save_session(self, session):
+        """Persist a rotated token pair together without reloading devices."""
+        self.hass.config_entries.async_update_entry(
+            self.entry, data={**self.entry.data, **session}
+        )
+
     def on_auth(self):
         if not self.reauth_requested:
             self.reauth_requested = True
+            logging.getLogger(__name__).warning(
+                "Cloud session rejected; reauthentication requested. Existing MQTT state remains independent."
+            )
             self.entry.async_start_reauth(self.hass)
 
     def on_state(self, state):
@@ -56,16 +74,38 @@ class DeermaCoordinator(DataUpdateCoordinator):
                 await self.shadow.ws.send_bytes(packet(0x30, mqtt_string(self.shadow.prefix+'get') + b'{}'))
             except (ConnectionError, RuntimeError):
                 self.on_connection(False)
-        # Usage is optional; unsupported usage API must not disable reported sensors.
-        try:
-            self.usage = await self.api.total_water(self.identifier)
-            self.usage_seen = time.monotonic()
-        except AuthError:
-            self.usage = None
-            self.on_auth()
-        except APIError:
-            self.usage = None
+        await self._async_update_usage()
         return dict(self.reported)
+
+    async def _async_update_usage(self):
+        """Isolate optional usage failures from the working MQTT connection."""
+        async with self._usage_lock:
+            if self.reauth_requested or time.monotonic() < self._usage_retry_at:
+                return
+            try:
+                usage = await self.api.total_water(self.identifier)
+            except AuthError:
+                self.usage = None
+                self._usage_retry_at = time.monotonic() + USAGE_RETRY_DELAY
+                # Some models cannot use the statistics endpoint. Only a
+                # second authenticated endpoint can confirm session rejection.
+                if self.reauth_requested:
+                    return
+                try:
+                    await self.api.devices()
+                except AuthError:
+                    self.on_auth()
+                except APIError:
+                    # Forbidden, outages and malformed responses do not prove
+                    # an expired session. Keep MQTT and retry usage later.
+                    pass
+            except APIError:
+                self.usage = None
+                self._usage_retry_at = time.monotonic() + USAGE_RETRY_DELAY
+            else:
+                self.usage = usage
+                self.usage_seen = time.monotonic()
+                self._usage_retry_at = 0
 
     async def set_option(self, field, label):
         mapping = enum_mapping(self.device, field)

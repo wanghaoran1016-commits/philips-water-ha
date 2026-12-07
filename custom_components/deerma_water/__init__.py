@@ -32,8 +32,17 @@ async def async_migrate_entry(hass, entry):
         devices = entry.data.get('devices', [])
         identifier = entry.data.get('device_id')
         selected = next((d for d in devices if device_id(d) == identifier), None)
-        if not selected or not entry.data.get('access_token'): return False
-        # Drop stored password, phone, refresh token and unrelated devices.
+        token = entry.data.get('access_token')
+        if not selected or not isinstance(token, str) or not token: return False
+        # Retain vendor-issued session credentials, never a login password.
+        session = {'access_token': entry.data['access_token']}
+        refresh = entry.data.get('refresh_token')
+        if isinstance(refresh, str) and refresh:
+            session['refresh_token'] = refresh
+        for key in ('user_id', 'registration_id'):
+            value = entry.data.get(key)
+            if isinstance(value, str) and value:
+                session[key] = value
         hass.config_entries.async_update_entry(entry, version=2, unique_id=identifier,
-            data={'device_id': identifier, 'device': selected, 'access_token': entry.data['access_token']})
+            data={'device_id': identifier, 'device': selected, **session})
     return True
